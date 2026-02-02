@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Code Review</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Code Review</h1>
+      <div class="repo-path" id="repoPath"></div>
+    </header>
+
+    <div class="main">
+      <aside class="sidebar">
+        <h2>Commits</h2>
+        <ul id="commitList" class="commit-list"></ul>
+      </aside>
+
+      <main class="content">
+        <div class="diff-header">
+          <span id="selectedCommit">Select a commit</span>
+        </div>
+        <div id="diffView" class="diff-view"></div>
+      </main>
+
+      <aside class="comments-panel">
+        <h2>Comments</h2>
+        <div id="commentsList" class="comments-list"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Comment Modal -->
+  <div id="commentModal" class="modal hidden">
+    <div class="modal-content">
+      <h3>Add Comment</h3>
+      <div class="modal-context" id="modalContext"></div>
+      <textarea id="commentInput" placeholder="Write your comment..."></textarea>
+      <div class="modal-actions">
+        <button onclick="closeModal()">Cancel</button>
+        <button onclick="submitComment()" class="primary">Add Comment</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
