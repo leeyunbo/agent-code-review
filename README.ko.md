@@ -18,7 +18,7 @@ AI Agent의 코드 변경사항을 추적하고 대화하며 이해하는 페어
 
 ## 스크린샷
 
-<!-- TODO: 스크린샷 추가 -->
+![Agent Code Review](docs/screenshot.png)
 
 ## 설치
 
