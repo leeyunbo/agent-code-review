@@ -1,6 +1,8 @@
 let currentCommit = null;
 let pendingComment = null;
 let allComments = [];
+let selectedFile = null;  // null = 전체 보기
+let cachedDiff = null;
 
 // Initialize
 async function init() {
@@ -12,43 +14,184 @@ async function init() {
 async function loadRepoPath() {
   const res = await fetch('/api/repo');
   const data = await res.json();
-  document.getElementById('repoPath').textContent = data.path;
+  document.getElementById('repoInput').value = data.path;
+}
+
+async function changeRepo() {
+  const input = document.getElementById('repoInput');
+  const newPath = input.value.trim();
+
+  if (!newPath) return;
+
+  try {
+    const res = await fetch('/api/repo', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: newPath })
+    });
+
+    if (!res.ok) {
+      const error = await res.json();
+      alert(error.error || 'Failed to change repository');
+      return;
+    }
+
+    const data = await res.json();
+    input.value = data.path;
+
+    // Reload commits and comments
+    currentCommit = null;
+    await loadCommits();
+    await loadComments();
+  } catch (error) {
+    alert('Failed to change repository: ' + error.message);
+  }
 }
 
 async function loadCommits() {
   const res = await fetch('/api/commits');
   const commits = await res.json();
 
-  const list = document.getElementById('commitList');
-  list.innerHTML = commits.map(commit => `
-    <li data-hash="${commit.hash}" onclick="selectCommit('${commit.hash}')">
-      <div class="commit-hash">${commit.hash.slice(0, 7)}</div>
-      <div class="commit-message">${escapeHtml(commit.message)}</div>
-      <div class="commit-date">${formatDate(commit.date)}</div>
-    </li>
-  `).join('');
+  const select = document.getElementById('commitSelect');
+  select.innerHTML = `
+    <option value="">Select a commit</option>
+    ${commits.map(commit => `
+      <option value="${commit.hash}">
+        ${commit.hash.slice(0, 7)} - ${escapeHtml(commit.message.slice(0, 50))}
+      </option>
+    `).join('')}
+  `;
 
   // Select first commit by default
   if (commits.length > 0) {
+    select.value = commits[0].hash;
     selectCommit(commits[0].hash);
   }
 }
 
 async function selectCommit(hash) {
+  if (!hash) return;
+
   currentCommit = hash;
-
-  // Update active state
-  document.querySelectorAll('.commit-list li').forEach(li => {
-    li.classList.toggle('active', li.dataset.hash === hash);
-  });
-
-  document.getElementById('selectedCommit').textContent = `Commit: ${hash.slice(0, 7)}`;
+  selectedFile = null;
 
   // Load diff
   const res = await fetch(`/api/diff/${hash}`);
   const data = await res.json();
 
-  renderDiff(data.diff);
+  cachedDiff = data.diff;
+  renderFileList(data.files || []);
+  renderDiff(cachedDiff);
+}
+
+function renderFileList(files) {
+  const container = document.getElementById('fileList');
+
+  if (files.length === 0) {
+    container.innerHTML = '<div class="empty-state">Select a commit</div>';
+    return;
+  }
+
+  const statusLabel = { A: 'A', M: 'M', D: 'D' };
+  const statusTitle = { A: 'Added', M: 'Modified', D: 'Deleted' };
+
+  // 트리 구조 생성
+  const tree = {};
+  files.forEach(file => {
+    const parts = file.path.split('/');
+    let current = tree;
+    parts.forEach((part, i) => {
+      if (i === parts.length - 1) {
+        // 파일
+        current[part] = { _file: true, _status: file.status, _path: file.path };
+      } else {
+        // 폴더
+        if (!current[part]) current[part] = {};
+        current = current[part];
+      }
+    });
+  });
+
+  // 트리 렌더링
+  let folderId = 0;
+  function renderTree(node, depth = 0) {
+    let html = '';
+    const entries = Object.entries(node).sort((a, b) => {
+      // 폴더 먼저, 그 다음 파일
+      const aIsFile = a[1]._file;
+      const bIsFile = b[1]._file;
+      if (aIsFile !== bIsFile) return aIsFile ? 1 : -1;
+      return a[0].localeCompare(b[0]);
+    });
+
+    for (const [name, value] of entries) {
+      if (value._file) {
+        // 파일
+        html += `
+          <div class="file-item ${selectedFile === value._path ? 'active' : ''}"
+               data-path="${escapeAttr(value._path)}"
+               onclick="selectFile('${escapeAttr(value._path)}')"
+               title="${statusTitle[value._status] || value._status}"
+               style="padding-left: ${12 + depth * 16}px">
+            <span class="status ${value._status}">${statusLabel[value._status] || value._status}</span>
+            <span class="filename">${escapeHtml(name)}</span>
+          </div>
+        `;
+      } else {
+        // 폴더
+        const id = `folder-${folderId++}`;
+        html += `
+          <div class="folder-item" onclick="toggleFolder('${id}')" style="padding-left: ${12 + depth * 16}px">
+            <span class="folder-arrow" id="${id}-arrow">▼</span>
+            <span class="folder-name">${escapeHtml(name)}</span>
+          </div>
+          <div class="folder-children" id="${id}">
+            ${renderTree(value, depth + 1)}
+          </div>
+        `;
+      }
+    }
+    return html;
+  }
+
+  const allItem = `
+    <div class="file-item ${selectedFile === null ? 'active' : ''}" onclick="selectFile(null)">
+      <span class="status all">All</span>
+      <span class="filename">${files.length} files changed</span>
+    </div>
+  `;
+
+  container.innerHTML = allItem + renderTree(tree);
+}
+
+function selectFile(path) {
+  selectedFile = path;
+
+  // Update active state
+  document.querySelectorAll('.file-item').forEach(item => {
+    const itemPath = item.dataset.path;
+    const isAll = item.querySelector('.status.all');
+    if (path === null) {
+      item.classList.toggle('active', isAll !== null);
+    } else {
+      item.classList.toggle('active', itemPath === path);
+    }
+  });
+
+  renderDiff(cachedDiff);
+}
+
+function toggleFolder(id) {
+  const children = document.getElementById(id);
+  const arrow = document.getElementById(`${id}-arrow`);
+
+  if (children.classList.contains('collapsed')) {
+    children.classList.remove('collapsed');
+    arrow.textContent = '▼';
+  } else {
+    children.classList.add('collapsed');
+    arrow.textContent = '▶';
+  }
 }
 
 function renderDiff(diff) {
@@ -59,7 +202,13 @@ function renderDiff(diff) {
     return;
   }
 
-  const files = parseDiff(diff);
+  let files = parseDiff(diff);
+
+  // 선택된 파일만 필터링
+  if (selectedFile !== null) {
+    files = files.filter(f => f.path === selectedFile);
+  }
+
   view.innerHTML = files.map(file => renderFile(file)).join('');
 }
 
@@ -103,15 +252,15 @@ function parseDiff(diff) {
 
 function renderFile(file) {
   const linesHtml = file.lines.map(line => {
-    const lineId = `${file.path}:${line.number}`;
-    const hasComment = allComments.some(c =>
+    const lineComments = allComments.filter(c =>
       c.file === file.path && c.line === line.number && c.commitHash === currentCommit
     );
+    const hasComment = lineComments.length > 0;
 
     const typeClass = line.type === 'hunk' ? 'hunk-header' : line.type;
     const commentClass = hasComment ? 'has-comment' : '';
 
-    return `
+    let html = `
       <div class="diff-line ${typeClass} ${commentClass}"
            data-file="${file.path}"
            data-line="${line.number}"
@@ -120,11 +269,48 @@ function renderFile(file) {
         <span class="line-content">${escapeHtml(line.content)}</span>
       </div>
     `;
+
+    // 인라인 코멘트 렌더링
+    if (hasComment) {
+      html += lineComments.map(comment => {
+        // replies 배열 또는 기존 aiReply 지원
+        const replies = comment.replies || (comment.aiReply ? [{ author: 'claude', content: comment.aiReply }] : []);
+
+        const repliesHtml = replies.map(reply => `
+          <div class="thread-reply ${reply.author}">
+            <div class="thread-reply-header">${reply.author === 'claude' ? 'Claude' : 'You'}</div>
+            <div class="thread-reply-content">${reply.author === 'claude' ? marked.parse(reply.content) : escapeHtml(reply.content)}</div>
+          </div>
+        `).join('');
+
+        // 마지막 답글이 claude면 사용자 답글 버튼 표시
+        const lastReply = replies[replies.length - 1];
+        const showReplyBtn = replies.length === 0 || (lastReply && lastReply.author === 'claude');
+
+        return `
+          <div class="inline-comment" data-comment-id="${comment.id}">
+            <div class="inline-comment-content">${escapeHtml(comment.content)}</div>
+            <div class="inline-comment-meta">
+              <span class="inline-comment-time">${formatDate(comment.createdAt)}</span>
+              <button class="inline-comment-delete" onclick="event.stopPropagation(); deleteComment(${comment.id})">Delete</button>
+            </div>
+            ${repliesHtml}
+            ${showReplyBtn ? `
+              <button class="thread-reply-btn" onclick="event.stopPropagation(); openReplyModal(${comment.id})">Reply</button>
+            ` : `
+              <div class="thread-waiting">Waiting for Claude's reply... (/reply)</div>
+            `}
+          </div>
+        `;
+      }).join('');
+    }
+
+    return html;
   }).join('');
 
   return `
     <div class="diff-file">
-      <div class="diff-file-header">${escapeHtml(file.path)}</div>
+      <div class="diff-file-header" data-path="${escapeAttr(file.path)}">${escapeHtml(file.path)}</div>
       <div class="diff-content">${linesHtml}</div>
     </div>
   `;
@@ -133,31 +319,10 @@ function renderFile(file) {
 async function loadComments() {
   const res = await fetch('/api/comments');
   allComments = await res.json();
-  renderComments();
-}
-
-function renderComments() {
-  const list = document.getElementById('commentsList');
-
-  // Filter comments for current commit
-  const comments = allComments.filter(c => c.commitHash === currentCommit);
-
-  if (comments.length === 0) {
-    list.innerHTML = '<div class="empty-state">No comments yet.<br>Click on a line to add one.</div>';
-    return;
+  // 코멘트가 인라인으로 표시되므로 diff를 다시 렌더링
+  if (cachedDiff) {
+    renderDiff(cachedDiff);
   }
-
-  list.innerHTML = comments.map(comment => `
-    <div class="comment-item" data-id="${comment.id}">
-      <div class="comment-location">${escapeHtml(comment.file)}:${comment.line}</div>
-      <div class="comment-context">${escapeHtml(comment.context || '')}</div>
-      <div class="comment-content">${escapeHtml(comment.content)}</div>
-      <div class="comment-time">${formatDate(comment.createdAt)}</div>
-      <div class="comment-actions">
-        <button onclick="deleteComment(${comment.id})">Delete</button>
-      </div>
-    </div>
-  `).join('');
 }
 
 function openCommentModal(file, line, context) {
@@ -173,7 +338,35 @@ function openCommentModal(file, line, context) {
 
 function closeModal() {
   document.getElementById('commentModal').classList.add('hidden');
+  document.getElementById('replyModal').classList.add('hidden');
   pendingComment = null;
+  pendingReplyCommentId = null;
+}
+
+let pendingReplyCommentId = null;
+
+function openReplyModal(commentId) {
+  pendingReplyCommentId = commentId;
+  document.getElementById('replyInput').value = '';
+  document.getElementById('replyModal').classList.remove('hidden');
+  document.getElementById('replyInput').focus();
+}
+
+async function submitReply() {
+  const content = document.getElementById('replyInput').value.trim();
+  if (!content || !pendingReplyCommentId) return;
+
+  await fetch(`/api/comments/${pendingReplyCommentId}/reply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      author: 'user',
+      content: content
+    })
+  });
+
+  closeModal();
+  await loadComments();
 }
 
 async function submitComment() {
@@ -194,21 +387,11 @@ async function submitComment() {
 
   closeModal();
   await loadComments();
-
-  // Re-render diff to show comment indicator
-  const res = await fetch(`/api/diff/${currentCommit}`);
-  const data = await res.json();
-  renderDiff(data.diff);
 }
 
 async function deleteComment(id) {
   await fetch(`/api/comments/${id}`, { method: 'DELETE' });
   await loadComments();
-
-  // Re-render diff
-  const res = await fetch(`/api/diff/${currentCommit}`);
-  const data = await res.json();
-  renderDiff(data.diff);
 }
 
 // Helpers

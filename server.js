@@ -9,21 +9,32 @@ const PORT = 3000;
 app.use(express.json());
 app.use(express.static('public'));
 
-const COMMENTS_FILE = path.join(__dirname, '.review', 'comments.json');
-
 // 리뷰할 대상 저장소 경로 (기본값: 현재 디렉토리)
 let targetRepo = process.argv[2] || __dirname;
+
+function getCommentsFile() {
+  return path.join(targetRepo, '.review', 'comments.json');
+}
 
 async function getGit() {
   return simpleGit(targetRepo);
 }
 
-// 코멘트 파일 초기화
+// 코멘트 파일 초기화 (대상 프로젝트 내에 생성)
 async function ensureCommentsFile() {
+  const commentsFile = getCommentsFile();
+  const reviewDir = path.dirname(commentsFile);
+
   try {
-    await fs.access(COMMENTS_FILE);
+    await fs.access(reviewDir);
   } catch {
-    await fs.writeFile(COMMENTS_FILE, JSON.stringify([], null, 2));
+    await fs.mkdir(reviewDir, { recursive: true });
+  }
+
+  try {
+    await fs.access(commentsFile);
+  } catch {
+    await fs.writeFile(commentsFile, JSON.stringify([], null, 2));
   }
 }
 
@@ -47,7 +58,15 @@ app.get('/api/diff/:hash', async (req, res) => {
     // 커밋의 diff 가져오기
     const diff = await git.show([hash, '--format=']);
 
-    res.json({ diff });
+    // 변경된 파일 목록 (status: A=added, M=modified, D=deleted)
+    // --root 플래그로 첫 커밋도 처리
+    const filesRaw = await git.raw(['diff-tree', '--no-commit-id', '--name-status', '-r', '--root', hash]);
+    const files = filesRaw.trim().split('\n').filter(Boolean).map(line => {
+      const [status, ...pathParts] = line.split('\t');
+      return { status, path: pathParts.join('\t') };
+    });
+
+    res.json({ diff, files });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -71,7 +90,7 @@ app.get('/api/diff/:from/:to', async (req, res) => {
 app.get('/api/comments', async (req, res) => {
   try {
     await ensureCommentsFile();
-    const data = await fs.readFile(COMMENTS_FILE, 'utf-8');
+    const data = await fs.readFile(getCommentsFile(), 'utf-8');
     res.json(JSON.parse(data));
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -82,7 +101,8 @@ app.get('/api/comments', async (req, res) => {
 app.post('/api/comments', async (req, res) => {
   try {
     await ensureCommentsFile();
-    const data = await fs.readFile(COMMENTS_FILE, 'utf-8');
+    const commentsFile = getCommentsFile();
+    const data = await fs.readFile(commentsFile, 'utf-8');
     const comments = JSON.parse(data);
 
     const newComment = {
@@ -96,7 +116,7 @@ app.post('/api/comments', async (req, res) => {
     };
 
     comments.push(newComment);
-    await fs.writeFile(COMMENTS_FILE, JSON.stringify(comments, null, 2));
+    await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2));
 
     res.json(newComment);
   } catch (error) {
@@ -107,13 +127,45 @@ app.post('/api/comments', async (req, res) => {
 // 코멘트 삭제
 app.delete('/api/comments/:id', async (req, res) => {
   try {
-    const data = await fs.readFile(COMMENTS_FILE, 'utf-8');
+    const commentsFile = getCommentsFile();
+    const data = await fs.readFile(commentsFile, 'utf-8');
     let comments = JSON.parse(data);
 
     comments = comments.filter(c => c.id !== parseInt(req.params.id));
-    await fs.writeFile(COMMENTS_FILE, JSON.stringify(comments, null, 2));
+    await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2));
 
     res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 코멘트에 답글 추가
+app.post('/api/comments/:id/reply', async (req, res) => {
+  try {
+    const commentsFile = getCommentsFile();
+    const data = await fs.readFile(commentsFile, 'utf-8');
+    let comments = JSON.parse(data);
+
+    const comment = comments.find(c => c.id === parseInt(req.params.id));
+    if (!comment) {
+      return res.status(404).json({ error: 'Comment not found' });
+    }
+
+    // replies 배열 초기화 (기존 aiReply 마이그레이션)
+    if (!comment.replies) {
+      comment.replies = comment.aiReply ? [{ author: 'claude', content: comment.aiReply }] : [];
+      delete comment.aiReply;
+    }
+
+    comment.replies.push({
+      author: req.body.author,
+      content: req.body.content,
+      createdAt: new Date().toISOString()
+    });
+
+    await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2));
+    res.json(comment);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -122,6 +174,26 @@ app.delete('/api/comments/:id', async (req, res) => {
 // 대상 저장소 경로 조회
 app.get('/api/repo', (req, res) => {
   res.json({ path: targetRepo });
+});
+
+// 대상 저장소 경로 변경
+app.put('/api/repo', async (req, res) => {
+  try {
+    // 절대경로로 변환
+    const newPath = path.resolve(req.body.path);
+
+    // 경로 유효성 검사
+    await fs.access(newPath);
+
+    // git 저장소인지 확인
+    const git = simpleGit(newPath);
+    await git.status();
+
+    targetRepo = newPath;
+    res.json({ path: targetRepo });
+  } catch (error) {
+    res.status(400).json({ error: 'Invalid git repository path' });
+  }
 });
 
 app.listen(PORT, () => {

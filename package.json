@@ -1,15 +1,15 @@
 {
   "name": "agent-code-review",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Interactive code review tool with Claude AI - view git diffs, add comments, and have conversations",
+  "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js"
   },
-  "keywords": [],
+  "keywords": ["code-review", "git", "claude", "ai", "diff-viewer"],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "express": "^5.2.1",
