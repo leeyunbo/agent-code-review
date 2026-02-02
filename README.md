@@ -6,19 +6,7 @@ Claude Code와 연동하여 **대화형 코드 리뷰**가 가능합니다.
 
 ## 스크린샷
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│ Code Review          [/path/to/repo] [Change] [Commit ▼]   │
-├──────────────┬──────────────────────────────────────────────┤
-│ Files        │                                              │
-│ ▼ src/       │  42 │ const result = fetchData();           │
-│   [M] app.ts │     ├─ 왜 async 안 썼어?                    │
-│   [A] utils  │     │  └─ Claude: fetchData()가 동기 함수... │
-│ [M] index.ts │     │     └─ You: 그럼 이건?                │
-│              │     │        └─ Claude: 그건...             │
-│              │     │  [Reply]                              │
-└──────────────┴──────────────────────────────────────────────┘
-```
+![Agent Code Review](docs/screenshot.png)
 
 ## 주요 기능
 
@@ -31,7 +19,7 @@ Claude Code와 연동하여 **대화형 코드 리뷰**가 가능합니다.
 ## 설치
 
 ```bash
-git clone https://github.com/your-username/agent-code-review.git
+git clone https://github.com/leeyunbo/agent-code-review.git
 cd agent-code-review
 npm install
 ```
