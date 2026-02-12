@@ -129,7 +129,7 @@ header h1 {
   background: #21262d;
   border-radius: 4px;
   font-family: monospace;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -182,7 +182,7 @@ header h1 {
   gap: 6px;
   padding: 6px 10px;
   font-family: monospace;
-  font-size: 12px;
+  font-size: 13px;
   cursor: pointer;
   user-select: none;
 }
@@ -222,9 +222,9 @@ header h1 {
 
 .diff-file-header {
   background: #161b22;
-  padding: 8px 16px;
+  padding: 10px 16px;
   font-family: monospace;
-  font-size: 13px;
+  font-size: 14px;
   border: 1px solid #30363d;
   border-bottom: none;
   position: sticky;
@@ -234,13 +234,13 @@ header h1 {
 
 .diff-content {
   font-family: 'SF Mono', Monaco, monospace;
-  font-size: 12px;
+  font-size: 13px;
   border: 1px solid #30363d;
 }
 
 .diff-line {
   display: flex;
-  min-height: 20px;
+  min-height: 22px;
   cursor: pointer;
 }
 
@@ -265,7 +265,7 @@ header h1 {
 
 .line-content {
   flex: 1;
-  padding: 0 8px;
+  padding: 0 12px;
   white-space: pre;
   overflow-x: auto;
 }
@@ -275,7 +275,7 @@ header h1 {
 }
 
 .diff-line.addition .line-content {
-  color: #7ee787;
+  color: #c9d1d9;
 }
 
 .diff-line.deletion {
@@ -283,7 +283,7 @@ header h1 {
 }
 
 .diff-line.deletion .line-content {
-  color: #f85149;
+  color: #c9d1d9;
 }
 
 .diff-line.hunk-header {
@@ -591,6 +591,122 @@ header h1 {
 
 .modal-actions button.primary:hover {
   background: #2ea043;
+}
+
+/* View Toggle */
+.view-toggle {
+  display: flex;
+  gap: 0;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.toggle-btn {
+  padding: 6px 14px;
+  background: #21262d;
+  border: none;
+  color: #8b949e;
+  cursor: pointer;
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.toggle-btn:not(:last-child) {
+  border-right: 1px solid #30363d;
+}
+
+.toggle-btn:hover {
+  background: #30363d;
+  color: #c9d1d9;
+}
+
+.toggle-btn.active {
+  background: #1f6feb;
+  color: #fff;
+}
+
+/* Split View */
+.split-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: 'SF Mono', Monaco, monospace;
+  font-size: 13px;
+}
+
+.split-table td {
+  vertical-align: top;
+  padding: 0;
+}
+
+.split-table .split-left,
+.split-table .split-right {
+  width: 50%;
+}
+
+.split-table .split-divider {
+  width: 1px;
+  background: #30363d;
+  padding: 0;
+}
+
+.split-row {
+  border-bottom: 1px solid #21262d;
+}
+
+.split-row:hover .split-left,
+.split-row:hover .split-right {
+  background: #1f6feb11 !important;
+}
+
+.split-cell {
+  display: flex;
+  min-height: 22px;
+  cursor: pointer;
+}
+
+.split-cell .line-number {
+  width: 50px;
+  padding: 0 8px;
+  text-align: right;
+  color: #484f58;
+  background: #161b22;
+  user-select: none;
+  flex-shrink: 0;
+  border-right: 1px solid #30363d;
+}
+
+.split-cell .line-content {
+  flex: 1;
+  padding: 0 12px;
+  white-space: pre;
+  overflow-x: auto;
+  color: #c9d1d9;
+}
+
+.split-cell.addition {
+  background: #23863622;
+}
+
+.split-cell.deletion {
+  background: #f8514922;
+}
+
+.split-cell.empty-cell {
+  background: #161b2244;
+}
+
+.split-cell.hunk-header {
+  background: #1f6feb22;
+  color: #8b949e;
+}
+
+.split-comment-row td {
+  padding: 0;
+}
+
+.split-comment-cell {
+  padding: 0;
 }
 
 /* Empty state */

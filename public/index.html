@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Code Review</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
 </head>
 <body>
   <div class="container">
@@ -18,6 +19,10 @@
         <select id="commitSelect" onchange="selectCommit(this.value)">
           <option value="">Select a commit</option>
         </select>
+      </div>
+      <div class="view-toggle">
+        <button class="toggle-btn active" data-mode="unified" onclick="setViewMode('unified')">Unified</button>
+        <button class="toggle-btn" data-mode="split" onclick="setViewMode('split')">Split</button>
       </div>
     </header>
 
@@ -59,6 +64,7 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

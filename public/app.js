@@ -3,6 +3,19 @@ let pendingComment = null;
 let allComments = [];
 let selectedFile = null;  // null = 전체 보기
 let cachedDiff = null;
+let viewMode = 'unified'; // 'unified' or 'split'
+
+const languageMap = {
+  js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript',
+  py: 'python', rb: 'ruby', go: 'go', rs: 'rust', java: 'java',
+  c: 'c', cpp: 'cpp', h: 'c', hpp: 'cpp', cs: 'csharp',
+  html: 'xml', htm: 'xml', xml: 'xml', svg: 'xml',
+  css: 'css', scss: 'scss', less: 'less',
+  json: 'json', yaml: 'yaml', yml: 'yaml', toml: 'ini',
+  md: 'markdown', sh: 'bash', bash: 'bash', zsh: 'bash',
+  sql: 'sql', php: 'php', swift: 'swift', kt: 'kotlin',
+  dockerfile: 'dockerfile', makefile: 'makefile',
+};
 
 // Initialize
 async function init() {
@@ -194,6 +207,74 @@ function toggleFolder(id) {
   }
 }
 
+function setViewMode(mode) {
+  viewMode = mode;
+  document.querySelectorAll('.toggle-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+  if (cachedDiff) renderDiff(cachedDiff);
+}
+
+function getLanguage(filePath) {
+  const ext = filePath.split('.').pop().toLowerCase();
+  return languageMap[ext] || null;
+}
+
+function highlightFileLines(file) {
+  const lang = getLanguage(file.path);
+  if (!lang || typeof hljs === 'undefined') return null;
+
+  // Collect all line contents (both old and new) for highlighting
+  // We need to highlight old lines and new lines separately for correct context
+  const newLines = [];
+  const oldLines = [];
+  file.lines.forEach(line => {
+    if (line.type === 'addition') {
+      newLines.push({ idx: newLines.length, content: line.content });
+    } else if (line.type === 'deletion') {
+      oldLines.push({ idx: oldLines.length, content: line.content });
+    } else if (line.type === 'context') {
+      newLines.push({ idx: newLines.length, content: line.content });
+      oldLines.push({ idx: oldLines.length, content: line.content });
+    }
+  });
+
+  // Highlight full code blocks
+  let highlightedNew = null;
+  let highlightedOld = null;
+  try {
+    if (newLines.length > 0) {
+      const newCode = newLines.map(l => l.content).join('\n');
+      highlightedNew = hljs.highlight(newCode, { language: lang, ignoreIllegals: true }).value.split('\n');
+    }
+    if (oldLines.length > 0) {
+      const oldCode = oldLines.map(l => l.content).join('\n');
+      highlightedOld = hljs.highlight(oldCode, { language: lang, ignoreIllegals: true }).value.split('\n');
+    }
+  } catch (e) {
+    return null;
+  }
+
+  // Map back to each line
+  let newIdx = 0;
+  let oldIdx = 0;
+  const result = {};
+  file.lines.forEach((line, i) => {
+    if (line.type === 'addition') {
+      result[i] = highlightedNew ? (highlightedNew[newIdx] || '') : null;
+      newIdx++;
+    } else if (line.type === 'deletion') {
+      result[i] = highlightedOld ? (highlightedOld[oldIdx] || '') : null;
+      oldIdx++;
+    } else if (line.type === 'context') {
+      result[i] = highlightedNew ? (highlightedNew[newIdx] || '') : null;
+      newIdx++;
+      oldIdx++;
+    }
+  });
+  return result;
+}
+
 function renderDiff(diff) {
   const view = document.getElementById('diffView');
 
@@ -209,14 +290,19 @@ function renderDiff(diff) {
     files = files.filter(f => f.path === selectedFile);
   }
 
-  view.innerHTML = files.map(file => renderFile(file)).join('');
+  if (viewMode === 'split') {
+    view.innerHTML = files.map(file => renderFileSplit(file)).join('');
+  } else {
+    view.innerHTML = files.map(file => renderFile(file)).join('');
+  }
 }
 
 function parseDiff(diff) {
   const files = [];
   const lines = diff.split('\n');
   let currentFile = null;
-  let lineNumber = 0;
+  let newLineNumber = 0;
+  let oldLineNumber = 0;
 
   for (const line of lines) {
     if (line.startsWith('diff --git')) {
@@ -226,22 +312,26 @@ function parseDiff(diff) {
         path: match ? match[2] : 'unknown',
         lines: []
       };
-      lineNumber = 0;
+      newLineNumber = 0;
+      oldLineNumber = 0;
     } else if (currentFile) {
       if (line.startsWith('@@')) {
-        const match = line.match(/@@ -\d+(?:,\d+)? \+(\d+)/);
-        lineNumber = match ? parseInt(match[1]) - 1 : 0;
-        currentFile.lines.push({ type: 'hunk', content: line, number: null });
+        const match = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)/);
+        oldLineNumber = match ? parseInt(match[1]) - 1 : 0;
+        newLineNumber = match ? parseInt(match[2]) - 1 : 0;
+        currentFile.lines.push({ type: 'hunk', content: line, number: null, oldNumber: null });
       } else if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('index ')) {
         // Skip these header lines
       } else if (line.startsWith('+')) {
-        lineNumber++;
-        currentFile.lines.push({ type: 'addition', content: line.slice(1), number: lineNumber });
+        newLineNumber++;
+        currentFile.lines.push({ type: 'addition', content: line.slice(1), number: newLineNumber, oldNumber: null });
       } else if (line.startsWith('-')) {
-        currentFile.lines.push({ type: 'deletion', content: line.slice(1), number: null });
+        oldLineNumber++;
+        currentFile.lines.push({ type: 'deletion', content: line.slice(1), number: null, oldNumber: oldLineNumber });
       } else if (line.startsWith(' ') || line === '') {
-        lineNumber++;
-        currentFile.lines.push({ type: 'context', content: line.slice(1) || '', number: lineNumber });
+        newLineNumber++;
+        oldLineNumber++;
+        currentFile.lines.push({ type: 'context', content: line.slice(1) || '', number: newLineNumber, oldNumber: oldLineNumber });
       }
     }
   }
@@ -251,7 +341,9 @@ function parseDiff(diff) {
 }
 
 function renderFile(file) {
-  const linesHtml = file.lines.map(line => {
+  const highlighted = highlightFileLines(file);
+
+  const linesHtml = file.lines.map((line, idx) => {
     const lineComments = allComments.filter(c =>
       c.file === file.path && c.line === line.number && c.commitHash === currentCommit
     );
@@ -260,13 +352,17 @@ function renderFile(file) {
     const typeClass = line.type === 'hunk' ? 'hunk-header' : line.type;
     const commentClass = hasComment ? 'has-comment' : '';
 
+    const contentHtml = (highlighted && highlighted[idx] != null)
+      ? highlighted[idx]
+      : escapeHtml(line.content);
+
     let html = `
       <div class="diff-line ${typeClass} ${commentClass}"
            data-file="${file.path}"
            data-line="${line.number}"
            onclick="openCommentModal('${escapeAttr(file.path)}', ${line.number}, '${escapeAttr(line.content)}')">
         <span class="line-number">${line.number || ''}</span>
-        <span class="line-content">${escapeHtml(line.content)}</span>
+        <span class="line-content">${contentHtml}</span>
       </div>
     `;
 
@@ -312,6 +408,191 @@ function renderFile(file) {
     <div class="diff-file">
       <div class="diff-file-header" data-path="${escapeAttr(file.path)}">${escapeHtml(file.path)}</div>
       <div class="diff-content">${linesHtml}</div>
+    </div>
+  `;
+}
+
+function parseDiffSplit(file) {
+  const rows = [];
+  let i = 0;
+  const lines = file.lines;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (line.type === 'hunk') {
+      rows.push({ type: 'hunk', content: line.content });
+      i++;
+      continue;
+    }
+
+    if (line.type === 'context') {
+      rows.push({
+        type: 'context',
+        left: { number: line.oldNumber, content: line.content, origIdx: i },
+        right: { number: line.number, content: line.content, origIdx: i },
+        lineNumber: line.number
+      });
+      i++;
+      continue;
+    }
+
+    // Collect consecutive deletions and additions for pairing
+    if (line.type === 'deletion') {
+      const deletions = [];
+      while (i < lines.length && lines[i].type === 'deletion') {
+        deletions.push({ ...lines[i], origIdx: i });
+        i++;
+      }
+      const additions = [];
+      while (i < lines.length && lines[i].type === 'addition') {
+        additions.push({ ...lines[i], origIdx: i });
+        i++;
+      }
+
+      const maxLen = Math.max(deletions.length, additions.length);
+      for (let j = 0; j < maxLen; j++) {
+        const del = deletions[j] || null;
+        const add = additions[j] || null;
+        rows.push({
+          type: 'change',
+          left: del ? { number: del.oldNumber, content: del.content, origIdx: del.origIdx, lineType: 'deletion' } : null,
+          right: add ? { number: add.number, content: add.content, origIdx: add.origIdx, lineType: 'addition' } : null,
+          lineNumber: add ? add.number : null
+        });
+      }
+      continue;
+    }
+
+    if (line.type === 'addition') {
+      rows.push({
+        type: 'change',
+        left: null,
+        right: { number: line.number, content: line.content, origIdx: i, lineType: 'addition' },
+        lineNumber: line.number
+      });
+      i++;
+      continue;
+    }
+
+    i++;
+  }
+
+  return rows;
+}
+
+function renderFileSplit(file) {
+  const highlighted = highlightFileLines(file);
+  const rows = parseDiffSplit(file);
+
+  const rowsHtml = rows.map(row => {
+    if (row.type === 'hunk') {
+      return `
+        <tr class="split-row">
+          <td colspan="3">
+            <div class="split-cell hunk-header">
+              <span class="line-content">${escapeHtml(row.content)}</span>
+            </div>
+          </td>
+        </tr>
+      `;
+    }
+
+    const leftClass = row.left
+      ? (row.left.lineType === 'deletion' ? 'deletion' : (row.type === 'context' ? '' : ''))
+      : 'empty-cell';
+    const rightClass = row.right
+      ? (row.right.lineType === 'addition' ? 'addition' : (row.type === 'context' ? '' : ''))
+      : 'empty-cell';
+
+    const leftContent = row.left
+      ? ((highlighted && highlighted[row.left.origIdx] != null) ? highlighted[row.left.origIdx] : escapeHtml(row.left.content))
+      : '';
+    const rightContent = row.right
+      ? ((highlighted && highlighted[row.right.origIdx] != null) ? highlighted[row.right.origIdx] : escapeHtml(row.right.content))
+      : '';
+
+    const leftNum = row.left ? (row.left.number || '') : '';
+    const rightNum = row.right ? (row.right.number || '') : '';
+
+    // Use the right line number for comments (addition/context lines have line numbers)
+    const commentLineNum = row.right ? row.right.number : null;
+    const clickContent = row.right ? row.right.content : (row.left ? row.left.content : '');
+
+    let html = `
+      <tr class="split-row"
+          onclick="openCommentModal('${escapeAttr(file.path)}', ${commentLineNum}, '${escapeAttr(clickContent)}')"
+          style="cursor: pointer;">
+        <td class="split-left">
+          <div class="split-cell ${leftClass}">
+            <span class="line-number">${leftNum}</span>
+            <span class="line-content">${leftContent}</span>
+          </div>
+        </td>
+        <td class="split-divider"></td>
+        <td class="split-right">
+          <div class="split-cell ${rightClass}">
+            <span class="line-number">${rightNum}</span>
+            <span class="line-content">${rightContent}</span>
+          </div>
+        </td>
+      </tr>
+    `;
+
+    // Render inline comments for this row
+    if (commentLineNum !== null) {
+      const lineComments = allComments.filter(c =>
+        c.file === file.path && c.line === commentLineNum && c.commitHash === currentCommit
+      );
+      if (lineComments.length > 0) {
+        const commentsHtml = lineComments.map(comment => {
+          const replies = comment.replies || (comment.aiReply ? [{ author: 'claude', content: comment.aiReply }] : []);
+          const repliesHtml = replies.map(reply => `
+            <div class="thread-reply ${reply.author}">
+              <div class="thread-reply-header">${reply.author === 'claude' ? 'Claude' : 'You'}</div>
+              <div class="thread-reply-content">${reply.author === 'claude' ? marked.parse(reply.content) : escapeHtml(reply.content)}</div>
+            </div>
+          `).join('');
+
+          const lastReply = replies[replies.length - 1];
+          const showReplyBtn = replies.length === 0 || (lastReply && lastReply.author === 'claude');
+
+          return `
+            <div class="inline-comment" data-comment-id="${comment.id}">
+              <div class="inline-comment-content">${escapeHtml(comment.content)}</div>
+              <div class="inline-comment-meta">
+                <span class="inline-comment-time">${formatDate(comment.createdAt)}</span>
+                <button class="inline-comment-delete" onclick="event.stopPropagation(); deleteComment(${comment.id})">Delete</button>
+              </div>
+              ${repliesHtml}
+              ${showReplyBtn ? `
+                <button class="thread-reply-btn" onclick="event.stopPropagation(); openReplyModal(${comment.id})">Reply</button>
+              ` : `
+                <div class="thread-waiting">Waiting for Claude's reply... (/reply)</div>
+              `}
+            </div>
+          `;
+        }).join('');
+
+        html += `
+          <tr class="split-comment-row" onclick="event.stopPropagation()">
+            <td colspan="3" class="split-comment-cell">${commentsHtml}</td>
+          </tr>
+        `;
+      }
+    }
+
+    return html;
+  }).join('');
+
+  return `
+    <div class="diff-file">
+      <div class="diff-file-header" data-path="${escapeAttr(file.path)}">${escapeHtml(file.path)}</div>
+      <div class="diff-content">
+        <table class="split-table">
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
     </div>
   `;
 }
