@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Code Review</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=5">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
 </head>
 <body>
@@ -63,8 +63,22 @@
     </div>
   </div>
 
+  <!-- Symbol Definition Popover -->
+  <div id="symbolPopover" class="symbol-popover hidden"></div>
+
+  <!-- File Viewer Modal -->
+  <div id="fileViewerModal" class="file-viewer-modal hidden">
+    <div class="file-viewer-container">
+      <div class="file-viewer-header">
+        <span class="file-viewer-path" id="fileViewerPath"></span>
+        <button class="file-viewer-close" onclick="closeFileViewer()">&times;</button>
+      </div>
+      <div class="file-viewer-content" id="fileViewerContent"></div>
+    </div>
+  </div>
+
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

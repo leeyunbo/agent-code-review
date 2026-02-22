@@ -703,10 +703,226 @@ function formatDate(dateStr) {
   });
 }
 
+// ============================================
+// Go to Definition - Cmd+Click
+// ============================================
+
+// Track meta key state for cursor hint
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Meta' || e.key === 'Control') {
+    document.body.classList.add('meta-key-held');
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  if (e.key === 'Meta' || e.key === 'Control') {
+    document.body.classList.remove('meta-key-held');
+  }
+});
+
+// Cmd+Click handler on .line-content elements
+// capture: true → inline onclick보다 먼저 실행되어 comment modal 방지
+document.addEventListener('click', (e) => {
+  if (!(e.metaKey || e.ctrlKey)) return;
+
+  const lineContent = e.target.closest('.line-content');
+  if (!lineContent) return;
+
+  e.preventDefault();
+  e.stopPropagation();
+  e.stopImmediatePropagation();
+
+  const word = getWordAtClick(e, lineContent);
+  if (!word || word.length < 2) return;
+
+  searchDefinition(word, e.clientX, e.clientY);
+}, true);
+
+function getWordAtClick(event, element) {
+  // Try caretPositionFromPoint (Firefox) or caretRangeFromPoint (Chrome/Safari)
+  let offset = 0;
+  let textNode = null;
+
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(event.clientX, event.clientY);
+    if (pos) {
+      textNode = pos.offsetNode;
+      offset = pos.offset;
+    }
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(event.clientX, event.clientY);
+    if (range) {
+      textNode = range.startContainer;
+      offset = range.startOffset;
+    }
+  }
+
+  if (!textNode || textNode.nodeType !== Node.TEXT_NODE) {
+    // Fallback: get text content and try to extract a reasonable word
+    const text = element.textContent;
+    // Use a simple heuristic - find word-like tokens
+    const match = text.match(/[a-zA-Z_$][a-zA-Z0-9_$]*/g);
+    return match ? match[0] : null;
+  }
+
+  const text = textNode.textContent;
+  // Find word boundaries around the click offset
+  const wordChars = /[a-zA-Z0-9_$]/;
+
+  let start = offset;
+  while (start > 0 && wordChars.test(text[start - 1])) start--;
+
+  let end = offset;
+  while (end < text.length && wordChars.test(text[end])) end++;
+
+  const word = text.slice(start, end);
+  return word.length >= 2 ? word : null;
+}
+
+async function searchDefinition(symbol, x, y) {
+  const popover = document.getElementById('symbolPopover');
+  showPopoverAt(popover, x, y);
+  popover.innerHTML = '<div class="symbol-popover-loading">Searching</div>';
+
+  try {
+    const commitParam = currentCommit ? `&commit=${encodeURIComponent(currentCommit)}` : '';
+    const res = await fetch(`/api/search/definition?symbol=${encodeURIComponent(symbol)}${commitParam}`);
+    const results = await res.json();
+
+    if (!Array.isArray(results) || results.length === 0) {
+      popover.innerHTML = `
+        <div class="symbol-popover-header">Definition of <strong>${escapeHtml(symbol)}</strong></div>
+        <div class="symbol-popover-empty">No definitions found</div>
+      `;
+      return;
+    }
+
+    popover.innerHTML = `
+      <div class="symbol-popover-header">Definition of <strong>${escapeHtml(symbol)}</strong> (${results.length} result${results.length > 1 ? 's' : ''})</div>
+      ${results.map(r => `
+        <div class="symbol-popover-item" onclick="openFileViewer('${escapeAttr(r.file)}', ${r.line}); closePopover();">
+          <span class="symbol-popover-type">${escapeHtml(r.matchType)}</span>
+          <span class="symbol-popover-location">${escapeHtml(r.file)}:${r.line}</span>
+          <span class="symbol-popover-code">${escapeHtml(r.content)}</span>
+        </div>
+      `).join('')}
+    `;
+  } catch (error) {
+    popover.innerHTML = `<div class="symbol-popover-empty">Search failed: ${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function showPopoverAt(popover, x, y) {
+  popover.classList.remove('hidden');
+  popover.style.left = `${x}px`;
+  popover.style.top = `${y + 10}px`;
+
+  // Adjust if off-screen
+  requestAnimationFrame(() => {
+    const rect = popover.getBoundingClientRect();
+    if (rect.right > window.innerWidth) {
+      popover.style.left = `${window.innerWidth - rect.width - 16}px`;
+    }
+    if (rect.bottom > window.innerHeight) {
+      popover.style.top = `${y - rect.height - 10}px`;
+    }
+  });
+}
+
+function closePopover() {
+  document.getElementById('symbolPopover').classList.add('hidden');
+}
+
+// Close popover on outside click or Esc
+document.addEventListener('click', (e) => {
+  const popover = document.getElementById('symbolPopover');
+  if (!popover.classList.contains('hidden') && !popover.contains(e.target) && !(e.metaKey || e.ctrlKey)) {
+    closePopover();
+  }
+});
+
+// ============================================
+// File Viewer
+// ============================================
+
+async function openFileViewer(filePath, targetLine) {
+  const modal = document.getElementById('fileViewerModal');
+  const pathEl = document.getElementById('fileViewerPath');
+  const contentEl = document.getElementById('fileViewerContent');
+
+  pathEl.textContent = filePath;
+  contentEl.innerHTML = '<div class="symbol-popover-loading" style="padding:32px">Loading</div>';
+  modal.classList.remove('hidden');
+
+  try {
+    const commitParam = currentCommit ? `&commit=${encodeURIComponent(currentCommit)}` : '';
+    const res = await fetch(`/api/file?path=${encodeURIComponent(filePath)}${commitParam}`);
+    const data = await res.json();
+
+    if (data.error) {
+      contentEl.innerHTML = `<div class="symbol-popover-empty" style="padding:32px">${escapeHtml(data.error)}</div>`;
+      return;
+    }
+
+    const lines = data.content.split('\n');
+    const lang = getLanguage(filePath);
+
+    let highlightedLines = null;
+    if (lang && typeof hljs !== 'undefined') {
+      try {
+        const result = hljs.highlight(data.content, { language: lang, ignoreIllegals: true });
+        highlightedLines = result.value.split('\n');
+      } catch {}
+    }
+
+    contentEl.innerHTML = lines.map((line, i) => {
+      const lineNum = i + 1;
+      const isTarget = lineNum === targetLine;
+      const contentHtml = (highlightedLines && highlightedLines[i] != null)
+        ? highlightedLines[i]
+        : escapeHtml(line);
+
+      return `
+        <div class="file-viewer-line ${isTarget ? 'highlighted' : ''}" id="fv-line-${lineNum}">
+          <span class="line-number">${lineNum}</span>
+          <span class="line-content">${contentHtml}</span>
+        </div>
+      `;
+    }).join('');
+
+    // Scroll to target line
+    if (targetLine) {
+      requestAnimationFrame(() => {
+        const targetEl = document.getElementById(`fv-line-${targetLine}`);
+        if (targetEl) {
+          targetEl.scrollIntoView({ block: 'center' });
+        }
+      });
+    }
+  } catch (error) {
+    contentEl.innerHTML = `<div class="symbol-popover-empty" style="padding:32px">Failed to load file: ${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function closeFileViewer() {
+  document.getElementById('fileViewerModal').classList.remove('hidden');
+  document.getElementById('fileViewerModal').classList.add('hidden');
+}
+
 // Keyboard shortcuts
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    closeModal();
+    // Close in order: popover → file viewer → modals
+    const popover = document.getElementById('symbolPopover');
+    const fileViewer = document.getElementById('fileViewerModal');
+
+    if (!popover.classList.contains('hidden')) {
+      closePopover();
+    } else if (!fileViewer.classList.contains('hidden')) {
+      closeFileViewer();
+    } else {
+      closeModal();
+    }
   }
   if (e.key === 'Enter' && e.metaKey && !document.getElementById('commentModal').classList.contains('hidden')) {
     submitComment();

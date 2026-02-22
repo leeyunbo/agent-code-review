@@ -4,7 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 
 const app = express();
-const PORT = 3000;
+const PORT = 4000;
 
 app.use(express.json());
 app.use(express.static('public'));
@@ -166,6 +166,89 @@ app.post('/api/comments/:id/reply', async (req, res) => {
 
     await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2));
     res.json(comment);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 파일 내용 읽기 (커밋 지정 시 해당 커밋, 아니면 working tree)
+app.get('/api/file', async (req, res) => {
+  try {
+    const filePath = req.query.path;
+    const commit = req.query.commit;
+    if (!filePath) return res.status(400).json({ error: 'path required' });
+
+    let content;
+    if (commit) {
+      // git show로 특정 커밋의 파일 읽기
+      const git = await getGit();
+      content = await git.show([`${commit}:${filePath}`]);
+    } else {
+      // working tree에서 읽기
+      const resolved = path.resolve(targetRepo, filePath);
+      if (!resolved.startsWith(path.resolve(targetRepo))) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      content = await fs.readFile(resolved, 'utf-8');
+    }
+
+    const ext = path.extname(filePath).slice(1).toLowerCase();
+    res.json({ content, language: ext });
+  } catch (error) {
+    res.status(404).json({ error: 'File not found' });
+  }
+});
+
+// 심볼 정의 검색 (git grep 기반)
+app.get('/api/search/definition', async (req, res) => {
+  try {
+    const symbol = req.query.symbol;
+    const commit = req.query.commit || 'HEAD';
+    if (!symbol || symbol.length < 2) return res.status(400).json({ error: 'symbol required (min 2 chars)' });
+
+    const git = await getGit();
+
+    // 다양한 정의 패턴 검색 (POSIX ERE: use [[:space:]] instead of \s, no \b)
+    const s = '[[:space:]]';  // whitespace
+    const patterns = [
+      { pattern: `function${s}+${symbol}${s}*\\(`, matchType: 'function' },
+      { pattern: `class${s}+${symbol}[^a-zA-Z0-9_]`, matchType: 'class' },
+      { pattern: `(const|let|var)${s}+${symbol}${s}*=`, matchType: 'variable' },
+      { pattern: `def${s}+${symbol}${s}*[\\(:]`, matchType: 'def' },
+      { pattern: `export${s}+(default${s}+)?(function|class|const|let|var)${s}+${symbol}[^a-zA-Z0-9_]`, matchType: 'export' },
+      { pattern: `${symbol}${s}*[:=]${s}*function`, matchType: 'assignment' },
+      { pattern: `${symbol}${s}*=${s}*\\(`, matchType: 'arrow' },
+    ];
+
+    const results = [];
+    const seen = new Set();
+
+    for (const { pattern, matchType } of patterns) {
+      try {
+        const output = await git.raw(['grep', '-n', '-E', pattern, commit, '--']);
+        if (!output) continue;
+
+        for (const line of output.trim().split('\n')) {
+          if (!line) continue;
+          // Format: <commit>:file:lineNum:content
+          const match = line.match(/^[^:]+:(.+?):(\d+):(.*)$/);
+          if (!match) continue;
+
+          const [, file, lineStr, content] = match;
+          const key = `${file}:${lineStr}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          results.push({ file, line: parseInt(lineStr), content: content.trim(), matchType });
+          if (results.length >= 20) break;
+        }
+      } catch {
+        // pattern didn't match anything
+      }
+      if (results.length >= 20) break;
+    }
+
+    res.json(results);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
